@@ -89,6 +89,9 @@ func SystemRelabel(ctx context.Context, s *sys.System, rootDir string, snapshott
 		s.Logger().Info("Applying SE Linux labels to the read-only root tree, forced relabelling")
 		err = s.Runner().RunContextParseOutput(ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat(baseArgs, args)...)
 		logOutput(s, stdOut, stdErr)
+		if err != nil {
+			err = fmt.Errorf("relabelling the root tree: %w", err)
+		}
 
 		if len(snapshotted) > 0 {
 			s.Logger().Info("Applying SE Linux labels to snapshotted RW volumes")
@@ -96,16 +99,19 @@ func SystemRelabel(ctx context.Context, s *sys.System, rootDir string, snapshott
 				stdOut = ring.New(debugLines)
 				stdErr = ring.New(debugLines)
 				paths := []string{path}
-				// The snapshots of a snapshotted RW volume are kept in a nested subvolume. setfiles does not
-				// cross into another subvolume, and nothing mounts this one, so a relabel at boot does not
-				// reach it either: it has to be named. The snapshots inside it are subvolumes again and are
-				// left alone.
+				// The snapshots of a snapshotted RW volume are kept in a nested subvolume. It is not crossed
+				// into (-x), and nothing mounts it, so a relabel at boot does not reach it either: it has to be
+				// named. The snapshots inside it are subvolumes again, many of them read-only, and -x keeps
+				// setfiles out of them.
 				snapshotsDir := filepath.Join(path, snapshotsDirName)
 				if ok, _ := vfs.IsDir(s.FS(), snapshotsDir); ok {
 					paths = append(paths, snapshotsDir)
 				}
-				err = s.Runner().RunContextParseOutput(ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat(baseArgs, []string{contextFile}, paths)...)
+				e := s.Runner().RunContextParseOutput(ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat(baseArgs, []string{"-x", contextFile}, paths)...)
 				logOutput(s, stdOut, stdErr)
+				if e != nil {
+					err = errors.Join(err, fmt.Errorf("relabelling '%s': %w", path, e))
+				}
 			}
 		}
 
@@ -130,8 +136,8 @@ func ChrootedSystemRelabel(ctx context.Context, s *sys.System, rootDir string, s
 // ChrootedRelabelSnapshots applies the SE Linux labels of the targeted policy found within the given root path
 // to the snapshots subvolumes snapper keeps: the one of each given snapshotted RW volume and, if the root is itself
 // a snapshot (<top>/.snapshots/<id>/snapshot), the one of the root, which is bound to /.snapshots for that. It runs
-// in a chroot of the root. The snapshots themselves are nested subvolumes: they are not crossed into and keep their
-// content as it is.
+// in a chroot of the root. The snapshots themselves are nested subvolumes: they are not crossed into (-x) and keep
+// their content as it is. -x also keeps setfiles from walking the bind of the root's snapshots back into itself.
 //
 // It is for the end of whatever called snapper with a root prefix: snapper, when SE Linux is enabled where it
 // runs, labels the snapshots subvolume and every snapshot's info by the path it was given, prefix included, and
@@ -170,7 +176,7 @@ func ChrootedRelabelSnapshots(ctx context.Context, s *sys.System, rootDir string
 		stdErr := ring.New(debugLines)
 		s.Logger().Info("Applying SE Linux labels to the snapshots subvolumes that snapper keeps")
 		err := s.Runner().RunContextParseOutput(
-			ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat([]string{"-i", SelinuxTargetedContextFile}, dirs)...,
+			ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat([]string{"-i", "-x", SelinuxTargetedContextFile}, dirs)...,
 		)
 		logOutput(s, stdOut, stdErr)
 		return err

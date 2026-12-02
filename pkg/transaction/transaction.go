@@ -65,6 +65,12 @@ type Transaction struct {
 	status transactionState
 }
 
+// Committed reports whether the transaction reached the point of no return: the new snapshot is in place, even if
+// the commit reported an error afterwards (e.g. in its cleanup).
+func (t *Transaction) Committed() bool {
+	return t.status == committed
+}
+
 type Interface interface {
 	Init(deployment.Deployment) (UpgradeHelper, error)
 	Start() (*Transaction, error)

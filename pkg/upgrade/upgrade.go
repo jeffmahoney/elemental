@@ -119,24 +119,34 @@ func (u Upgrader) Upgrade(d *deployment.Deployment) (err error) {
 		return fmt.Errorf("initializing transaction: %w", err)
 	}
 
+	shared, snapshotted := parsePersistentPaths(d)
+
 	trans, err := u.t.Start()
 	// The transaction calls snapper with a root prefix on the snapshotted RW volumes, of the running system (the
 	// pre-transaction snapshot and the comparison for the merge) and of the new snapshot (the post-transaction
 	// snapshot at commit). Where SE Linux is enabled snapper then labels the snapshots subvolume of the volume by the
 	// prefixed path, i.e. as default_t, and the snapperd of that system is denied there from then on. Put the labels
 	// back when everything else is done: on the running system in any case, also after a failure, and on the new
-	// snapshot once it is committed. These are pushed first to run last, after a rollback too.
+	// snapshot once it is committed, even if the commit reported an error after that point. These are pushed first
+	// to run last, after a rollback too.
 	if trans != nil {
-		_, snapshottedVols := parsePersistentPaths(d)
-		cleanup.PushSuccessOnly(func() error { u.relabelSnapshots(trans.Path, snapshottedVols); return nil })
+		cleanup.Push(func() error {
+			// A commit can report an error after the new snapshot became the default (e.g. in its cleanup)
+			if err == nil || trans.Committed() {
+				u.relabelSnapshots(trans.Path, snapshotted)
+			}
+			return nil
+		})
 		if trans.BasePath != "" {
-			cleanup.Push(func() error { u.relabelSnapshots(trans.BasePath, snapshottedVols); return nil })
+			cleanup.Push(func() error { u.relabelSnapshots(trans.BasePath, snapshotted); return nil })
 		}
+		// Start may return a transaction together with an error, e.g. when it was cancelled right after it succeeded:
+		// it is rolled back as well. Rolling back a transaction Start already rolled back itself does nothing.
+		cleanup.PushErrorOnly(func() error { return u.t.Rollback(trans, err) })
 	}
 	if err != nil {
 		return fmt.Errorf("starting transaction: %w", err)
 	}
-	cleanup.PushErrorOnly(func() error { return u.t.Rollback(trans, err) })
 
 	err = uh.SyncImageContent(d.SourceOS, trans, u.unpackOpts...)
 	if err != nil {
@@ -165,7 +175,6 @@ func (u Upgrader) Upgrade(d *deployment.Deployment) (err error) {
 		return fmt.Errorf("refreshing SE Linux policy: %w", err)
 	}
 
-	shared, snapshotted := parsePersistentPaths(d)
 	err = selinux.ChrootedSystemRelabel(u.ctx, u.s, trans.Path, snapshotted, shared)
 	if err != nil {
 		return fmt.Errorf("relabelling snapshot path '%s': %w", trans.Path, err)

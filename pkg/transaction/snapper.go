@@ -169,6 +169,10 @@ func (sn snapperT) Rollback(trans *Transaction, e error) (err error) {
 		sn.s.Logger().Warn("cannot rollback a committed transaction")
 		return e
 	}
+	if trans.status == failed {
+		sn.s.Logger().Debug("transaction '%d' is already rolled back", trans.ID)
+		return e
+	}
 	sn.s.Logger().Error("Closing transaction due to a failure: %v", e)
 	err = sn.cleanStack.Cleanup(e)
 	err = errors.Join(err, sn.snap.DeleteByPath(trans.Path))

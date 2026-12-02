@@ -122,7 +122,7 @@ var _ = Describe("SnapperTransaction", Label("transaction"), func() {
 				return runner.ReturnValue, runner.ReturnError
 			}
 			cancel()
-			_, err = sn.Start()
+			trans, err := sn.Start()
 
 			Expect(err).To(HaveOccurred())
 			Expect(err).To(MatchError("context canceled"))
@@ -130,6 +130,14 @@ var _ = Describe("SnapperTransaction", Label("transaction"), func() {
 				{"btrfs", "subvolume", "create"},
 			})).To(Succeed())
 			Expect(mount.IsMountPoint("/some/root/@/.snapshots/1/snapshot/var")).To(BeTrue())
+
+			// the transaction is returned in progress: the caller can still roll it back
+			Expect(trans).NotTo(BeNil())
+			runner.ClearCmds()
+			Expect(sn.Rollback(trans, err)).To(MatchError("context canceled"))
+			Expect(runner.MatchMilestones([][]string{
+				{"btrfs", "subvolume", "delete", "-c", "-R"},
+			})).To(Succeed())
 		})
 		It("fails to create etc subvolume", func() {
 			sideEffects["btrfs"] = func(args ...string) ([]byte, error) {
@@ -138,7 +146,7 @@ var _ = Describe("SnapperTransaction", Label("transaction"), func() {
 				}
 				return runner.ReturnValue, runner.ReturnError
 			}
-			_, err = sn.Start()
+			trans, err := sn.Start()
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("preparing partitions: creating snapshotted subvolume '/etc': creating subvolume"))
@@ -148,6 +156,11 @@ var _ = Describe("SnapperTransaction", Label("transaction"), func() {
 				{"btrfs", "property", "set", "-ts", "/some/root/@/.snapshots/1/snapshot", "ro", "false"},
 				{"btrfs", "subvolume", "delete", "-c", "-R"},
 			})).To(Succeed())
+
+			// Start rolled the transaction back itself: a second rollback does nothing
+			runner.ClearCmds()
+			Expect(sn.Rollback(trans, err)).To(Equal(err))
+			Expect(runner.GetCmds()).To(BeEmpty())
 		})
 	})
 	Describe("running upgrade transaction", func() {

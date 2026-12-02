@@ -115,6 +115,14 @@ var _ = Describe("Upgrade", Label("upgrade"), func() {
 		err := u.Upgrade(d)
 		Expect(err).To(HaveOccurred())
 		Expect(err).To(MatchError("starting transaction: start failed"))
+		// Start returned a transaction along with the error: it is rolled back
+		Expect(t.RollbackCalled()).To(BeTrue())
+	})
+	It("fails on transaction start without a transaction to roll back", func() {
+		t.Trans = nil
+		t.StartErr = fmt.Errorf("start failed")
+		err := u.Upgrade(d)
+		Expect(err).To(MatchError("starting transaction: start failed"))
 		Expect(t.RollbackCalled()).To(BeFalse())
 	})
 	It("fails on image sync", func() {
@@ -185,7 +193,7 @@ var _ = Describe("Upgrade", Label("upgrade"), func() {
 		relabels := func() [][]string {
 			var found [][]string
 			for _, cmd := range runner.GetCmds() {
-				if slices.Equal(cmd, []string{"setfiles", "-i", contextFile, "/etc/.snapshots"}) {
+				if slices.Equal(cmd, []string{"setfiles", "-i", "-x", contextFile, "/etc/.snapshots"}) {
 					found = append(found, cmd)
 				}
 			}
@@ -227,7 +235,7 @@ var _ = Describe("Upgrade", Label("upgrade"), func() {
 		})
 		It("do not fail the upgrade if they cannot be put back", func() {
 			runner.SideEffect = func(cmd string, args ...string) ([]byte, error) {
-				if cmd == "setfiles" && slices.Equal(args, []string{"-i", contextFile, "/etc/.snapshots"}) {
+				if cmd == "setfiles" && slices.Equal(args, []string{"-i", "-x", contextFile, "/etc/.snapshots"}) {
 					return []byte{}, fmt.Errorf("setfiles failed")
 				}
 				return []byte{}, nil

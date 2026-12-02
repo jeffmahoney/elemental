@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -87,7 +88,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			"setfiles", "-i", "-r", "/some/root", "-F", "-e", "/some/root/etc",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root",
 		}, {
-			"setfiles", "-i", "-r", "/some/root",
+			"setfiles", "-i", "-r", "/some/root", "-x",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root/etc",
 		}})).To(Succeed())
 		Expect(vfs.Exists(s.FS(), filepath.Join(root, "/etc/selinux/.autorelabel"))).To(BeFalse())
@@ -102,11 +103,11 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root",
 		}, {
 			// the snapshots directory is a path of its own; the snapshots inside it are not named
-			"setfiles", "-i", "-r", "/some/root",
+			"setfiles", "-i", "-r", "/some/root", "-x",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root/etc", "/some/root/etc/.snapshots",
 		}, {
 			// a snapshotted path without snapshots directory is relabelled as before
-			"setfiles", "-i", "-r", "/some/root",
+			"setfiles", "-i", "-r", "/some/root", "-x",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root/home",
 		}})).To(Succeed())
 		// CmdsMatch compares prefixes: nothing may follow the path of a volume without snapshots directory
@@ -122,7 +123,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			"setfiles", "-i", "-r", "/some/root", "-F", "-e", "/some/root/etc",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root",
 		}, {
-			"setfiles", "-i", "-r", "/some/root",
+			"setfiles", "-i", "-r", "/some/root", "-x",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root/etc",
 		}})).To(Succeed())
 		// CmdsMatch compares prefixes: the path must be the last argument
@@ -154,6 +155,29 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 		Expect(selinux.SystemRelabel(context.Background(), s, root, []string{}, []string{})).
 			To(MatchError(ContainSubstring("setfiles failed")))
 	})
+	It("reports a failure of the root tree relabel even if the volume relabels succeed", func() {
+		runner.SideEffect = func(cmd string, args ...string) ([]byte, error) {
+			if cmd == "setfiles" && slices.Contains(args, "-F") {
+				return []byte{}, fmt.Errorf("setfiles failed")
+			}
+			return []byte{}, nil
+		}
+		Expect(fs.WriteFile(contextFile, []byte{}, vfs.FilePerm)).To(Succeed())
+		Expect(selinux.SystemRelabel(context.Background(), s, root, []string{root + "/etc", root + "/home"}, nil)).
+			To(MatchError(ContainSubstring("relabelling the root tree: setfiles failed")))
+		Expect(runner.GetCmds()).To(HaveLen(3))
+	})
+	It("reports a failure of any volume relabel, not only of the last one", func() {
+		runner.SideEffect = func(cmd string, args ...string) ([]byte, error) {
+			if cmd == "setfiles" && slices.Contains(args, "/some/root/etc") && !slices.Contains(args, "-F") {
+				return []byte{}, fmt.Errorf("setfiles failed")
+			}
+			return []byte{}, nil
+		}
+		Expect(fs.WriteFile(contextFile, []byte{}, vfs.FilePerm)).To(Succeed())
+		Expect(selinux.SystemRelabel(context.Background(), s, root, []string{root + "/etc", root + "/home"}, nil)).
+			To(MatchError(ContainSubstring("relabelling '/some/root/etc': setfiles failed")))
+	})
 	It("relabels the given paths for the targeted context in a chroot env", func() {
 		Expect(fs.WriteFile(selinux.SelinuxTargetedContextFile, []byte{}, vfs.FilePerm)).To(Succeed())
 		Expect(fs.WriteFile(contextFile, []byte{}, vfs.FilePerm)).To(Succeed())
@@ -163,7 +187,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 		).To(Succeed())
 		Expect(runner.CmdsMatch([][]string{
 			{"setfiles", "-i", "-F", "-e", "/etc", "-e", "/var", "/etc/selinux/targeted/contexts/files/file_contexts", "/"},
-			{"setfiles", "-i", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc"},
+			{"setfiles", "-i", "-x", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc"},
 			{"sync"},
 		})).To(Succeed())
 	})
@@ -177,7 +201,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 		).To(Succeed())
 		Expect(runner.CmdsMatch([][]string{
 			{"setfiles", "-i", "-F", "-e", "/etc", "-e", "/var", "/etc/selinux/targeted/contexts/files/file_contexts", "/"},
-			{"setfiles", "-i", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc", "/etc/.snapshots"},
+			{"setfiles", "-i", "-x", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc", "/etc/.snapshots"},
 			{"sync"},
 		})).To(Succeed())
 	})
@@ -189,7 +213,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			Expect(selinux.ChrootedRelabelSnapshots(context.Background(), s, root, []string{"/etc", "/home"})).To(Succeed())
 			Expect(syscall.WasChrootCalledWith(root)).To(BeTrue())
 			Expect(runner.GetCmds()).To(ContainElement(
-				[]string{"setfiles", "-i", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc/.snapshots"},
+				[]string{"setfiles", "-i", "-x", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc/.snapshots"},
 			))
 			Expect(runner.IncludesCmds([][]string{{"setfiles", "-i", "-F"}})).NotTo(Succeed())
 		})
@@ -203,7 +227,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			Expect(selinux.ChrootedRelabelSnapshots(context.Background(), s, snapRoot, []string{"/etc"})).To(Succeed())
 			Expect(syscall.WasChrootCalledWith(snapRoot)).To(BeTrue())
 			Expect(runner.GetCmds()).To(ContainElement(
-				[]string{"setfiles", "-i", "/etc/selinux/targeted/contexts/files/file_contexts", "/.snapshots", "/etc/.snapshots"},
+				[]string{"setfiles", "-i", "-x", "/etc/selinux/targeted/contexts/files/file_contexts", "/.snapshots", "/etc/.snapshots"},
 			))
 			// bound for the relabel and released again
 			Expect(mounter.IsMountPoint(snapRoot + "/.snapshots")).To(BeFalse())
@@ -215,7 +239,7 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			Expect(vfs.MkdirAll(fs, "/etc/.snapshots", vfs.DirPerm)).To(Succeed())
 			Expect(selinux.ChrootedRelabelSnapshots(context.Background(), s, root, []string{"/etc"})).To(Succeed())
 			Expect(runner.GetCmds()).To(ContainElement(
-				[]string{"setfiles", "-i", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc/.snapshots"},
+				[]string{"setfiles", "-i", "-x", "/etc/selinux/targeted/contexts/files/file_contexts", "/etc/.snapshots"},
 			))
 		})
 		It("are left alone if no volume has one", func() {
