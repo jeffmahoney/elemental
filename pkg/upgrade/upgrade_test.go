@@ -266,6 +266,7 @@ var _ = Describe("Upgrade", Label("upgrade"), func() {
 			}
 			write("/old/snapshot", "/etc/selinux/.relabelled", "")
 			trans.BasePath = "/old/snapshot"
+			trans.BaseIsActive = true
 			// an upgrade as the Lifecycle Manager runs it: the OS image only
 			d.OverlayTree = nil
 			d.CfgScript = ""
@@ -276,6 +277,12 @@ var _ = Describe("Upgrade", Label("upgrade"), func() {
 		})
 		It("is requested if the file contexts changed", func() {
 			write(trans.Path, contexts+"/file_contexts", "other contexts")
+			Expect(u.Upgrade(d)).To(Succeed())
+			Expect(vfs.Exists(fs, autorelabel)).To(BeTrue())
+		})
+		It("is requested if the system does not run the snapshot the transaction started from", func() {
+			// e.g. after a rollback: the shared paths carry the labels of the running system's policy
+			trans.BaseIsActive = false
 			Expect(u.Upgrade(d)).To(Succeed())
 			Expect(vfs.Exists(fs, autorelabel)).To(BeTrue())
 		})

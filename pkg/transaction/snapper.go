@@ -114,6 +114,7 @@ func (sn snapperT) Start() (trans *Transaction, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating new snapshot: %w", err)
 	}
+	trans.BaseIsActive = sn.defaultID > 0 && sn.defaultID == sn.activeID
 
 	sn.s.Logger().Info("Setting RW subvolumes")
 	err = sn.preparePartitions(sn.defaultID, trans)

@@ -20,6 +20,7 @@ package transaction_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -207,6 +208,46 @@ var _ = Describe("SnapperTransaction", Label("transaction"), func() {
 				{"snapper", "--no-dbus", "--root", "/.snapshots/4/snapshot", "-c", "etc", "--jsonout", "list"},
 			})).To(Succeed())
 		})
+	})
+	It("tells a transaction started from a default snapshot that is not the running one", func() {
+		// rolled back: snapshot 4 is the default, the system still runs snapshot 3
+		rolledBack := strings.Replace(upgradeSnapList, `"number": 4,
+		"default": true,
+		"active": true,`, `"number": 4,
+		"default": true,
+		"active": false,`, 1)
+		rolledBack = strings.Replace(rolledBack, `"number": 3,
+		"default": false,
+		"active": false,`, `"number": 3,
+		"default": false,
+		"active": true,`, 1)
+		Expect(rolledBack).NotTo(Equal(upgradeSnapList))
+		sideEffects["snapper"] = func(args ...string) ([]byte, error) {
+			if slices.Contains(args, "list") && slices.Contains(args, "root") {
+				return []byte(rolledBack), nil
+			}
+			if slices.Contains(args, "create") {
+				return []byte("5\n"), nil
+			}
+			if slices.Contains(args, "etc") && slices.Contains(args, "list") {
+				return []byte(etcSnaps), nil
+			}
+			if slices.Contains(args, "home") && slices.Contains(args, "list") {
+				return []byte(homeSnaps), nil
+			}
+			return runner.ReturnValue, runner.ReturnError
+		}
+		Expect(mount.Mount("/dev/sda2", "/", "", []string{"ro", "subvol=@/.snapshots/3/snapshot"})).To(Succeed())
+		sideEffects["lsblk"] = func(args ...string) ([]byte, error) {
+			return []byte(lsblkJson), nil
+		}
+		sn = transaction.NewSnapper(ctx, s)
+		_, err := sn.Init(*d)
+		Expect(err).NotTo(HaveOccurred())
+		trans, err := sn.Start()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(trans.BasePath).To(Equal("/.snapshots/4/snapshot"))
+		Expect(trans.BaseIsActive).To(BeFalse())
 	})
 	It("fails to init snapper transactioner if it can't list snapshots", func() {
 		Expect(mount.Mount("/dev/sda2", "/", "", []string{"ro", "subvol=@/.snapshots/4/snapshot"})).To(Succeed())

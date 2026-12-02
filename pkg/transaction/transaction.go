@@ -60,7 +60,11 @@ type Transaction struct {
 	// BasePath is the root of the snapshot the transaction started from, the system that is upgraded. It is
 	// empty for a first installation and for transactions that have no such tree.
 	BasePath string
-	Merges   map[string]*Merge
+	// BaseIsActive is true if the snapshot the transaction started from is the one the system is running, so the
+	// shared RW paths carry the labels of its SE Linux policy. After a rollback the default snapshot, the one the
+	// transaction starts from, can be another one than the running system.
+	BaseIsActive bool
+	Merges       map[string]*Merge
 
 	status transactionState
 }

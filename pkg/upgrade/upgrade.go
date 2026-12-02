@@ -182,9 +182,15 @@ func (u Upgrader) Upgrade(d *deployment.Deployment) (err error) {
 	// An overlay tree and a configuration hook write into the snapshot after it is labelled; the relabel at boot is
 	// what labels their files.
 	writesAfterLabelling := (d.OverlayTree != nil && !d.OverlayTree.IsEmpty()) || d.CfgScript != ""
-	if writesAfterLabelling {
+	switch {
+	case writesAfterLabelling:
 		u.s.Logger().Info("Shared RW paths are relabelled at the next boot: an overlay tree or a configuration hook is applied")
-	} else if trans.BasePath != "" {
+	case trans.BasePath == "":
+		// a first installation: nothing to compare with
+	case !trans.BaseIsActive:
+		// The shared RW paths carry the labels of the running system, which the transaction did not start from
+		u.s.Logger().Info("Shared RW paths are relabelled at the next boot: the system does not run the default snapshot")
+	default:
 		if valid, reason := selinux.SharedLabelsStillValid(u.s, trans.BasePath, trans.Path); valid {
 			u.s.Logger().Info("SE Linux file contexts did not change, shared RW paths keep their labels")
 			relabelOpts = append(relabelOpts, selinux.WithoutAutoRelabel())
