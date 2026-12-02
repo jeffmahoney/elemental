@@ -210,22 +210,41 @@ func relabelSnapshotted(ctx context.Context, s *sys.System, baseArgs []string, c
 	for _, path := range snapshotted {
 		stdOut := ring.New(debugLines)
 		stdErr := ring.New(debugLines)
-		paths := []string{path}
-		// The snapshots of a snapshotted RW volume are kept in a nested subvolume. It is not crossed into (-x), and
-		// nothing mounts it, so a relabel at boot does not reach it either: it has to be named. The snapshots inside
-		// it are subvolumes again, many of them read-only, and -x keeps setfiles out of them.
-		snapshotsDir := filepath.Join(path, snapshotsDirName)
-		if ok, _ := vfs.IsDir(s.FS(), snapshotsDir); ok {
-			s.Logger().Debug("Snapshots subvolume '%s' is relabelled as a path of its own", snapshotsDir)
-			paths = append(paths, snapshotsDir)
-		}
-		e := s.Runner().RunContextParseOutput(ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat(baseArgs, []string{"-x", contextFile}, paths)...)
+		e := s.Runner().RunContextParseOutput(
+			ctx, stdHander(stdOut), stdHander(stdErr), "setfiles", slices.Concat(baseArgs, snapshotExcludes(s, path), []string{contextFile, path})...,
+		)
 		logOutput(s, stdOut, stdErr)
 		if e != nil {
 			err = errors.Join(err, fmt.Errorf("relabelling '%s': %w", path, e))
 		}
 	}
 	return err
+}
+
+// snapshotExcludes returns the setfiles arguments that keep a relabel of the given snapshotted RW volume out of its
+// snapshots. They are kept in a nested subvolume, <volume>/.snapshots, which nothing mounts, so a relabel at boot
+// does not reach it: the relabel of the volume has to. The snapshots subvolume itself, the directory of each
+// snapshot and its info are labelled, the snapshots (<volume>/.snapshots/<N>/snapshot), subvolumes again, many of
+// them read-only, keep their content as it is. Other nested subvolumes of the volume are relabelled with it.
+func snapshotExcludes(s *sys.System, volume string) []string {
+	snapshotsDir := filepath.Join(volume, snapshotsDirName)
+	if ok, _ := vfs.IsDir(s.FS(), snapshotsDir); !ok {
+		return nil
+	}
+	entries, err := s.FS().ReadDir(snapshotsDir)
+	if err != nil {
+		s.Logger().Warn("Could not list snapshots of '%s': %v", volume, err)
+		return nil
+	}
+	var excludes []string
+	for _, entry := range entries {
+		snapshot := filepath.Join(snapshotsDir, entry.Name(), "snapshot")
+		if ok, _ := vfs.IsDir(s.FS(), snapshot); ok {
+			excludes = append(excludes, "-e", snapshot)
+		}
+	}
+	s.Logger().Debug("Snapshots subvolume '%s' is relabelled, %d snapshots are left alone", snapshotsDir, len(excludes)/2)
+	return excludes
 }
 
 // relabelSharedPaths applies the labels to the shared RW paths in place of the relabel at boot, with the given
