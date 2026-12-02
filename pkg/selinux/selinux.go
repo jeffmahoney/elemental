@@ -183,7 +183,13 @@ func SystemRelabel(ctx context.Context, s *sys.System, rootDir string, snapshott
 		}
 
 		if o.noAutoRelabel && len(shared) > 0 {
-			return relabelSharedPaths(ctx, s, rootDir, slices.Concat(baseArgs, []string{contextFile}, shared))
+			// A snapshotted RW volume can be below a shared path, e.g. on a partition mounted at /var: it is labelled
+			// above and its snapshots, many of them read-only, are not to be walked.
+			var excludes []string
+			for _, path := range snapshotted {
+				excludes = append(excludes, "-e", path)
+			}
+			return relabelSharedPaths(ctx, s, rootDir, slices.Concat(baseArgs, excludes, []string{contextFile}, shared))
 		}
 
 		return nil

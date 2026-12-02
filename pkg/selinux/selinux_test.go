@@ -244,7 +244,8 @@ var _ = Describe("Selinux", Label("selinux"), func() {
 			"setfiles", "-i", "-r", "/some/root", "-x",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root/etc", "/some/root/etc/.snapshots",
 		}, {
-			"setfiles", "-i", "-r", "/some/root",
+			// snapshotted paths below a shared path are labelled already, their snapshots are not walked
+			"setfiles", "-i", "-r", "/some/root", "-e", "/some/root/etc",
 			"/some/root/etc/selinux/targeted/contexts/files/file_contexts", "/some/root/var", "/some/root/opt",
 		}})).To(Succeed())
 		// never forced: customized labels in shared paths stay
